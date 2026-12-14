@@ -7,7 +7,7 @@
 要 @ 誰：試算表「TAG」欄填 Discord 使用者 ID（多人用逗號或空白隔開）；空白 = 用預設的 DISCORD_MENTION
 
 判斷：讀頁面內建的商品資料 availability
-      InStock = 可以買（現貨、預約都算）；SoldOut = 不能買
+      InStock = 可以買（現貨、預約都算）；其他值（SoldOut、受付開始前…）= 不能買
       （沒有這筆資料時，改看主按鈕：購入/予約 = 可以買，再販希望 = 不能買）
 
 用法：
@@ -32,7 +32,8 @@ STATE_PATH = Path(__file__).with_name("state.json")
 
 ITEM_RE = re.compile(r"https?://ec\.toranoana\.jp/[\w-]+/ec/item/\d+/?")
 AVAIL_RE = re.compile(r'"availability"\s*:\s*"https?://schema\.org/(\w+)"')
-NOT_BUYABLE = {"SoldOut", "OutOfStock", "Discontinued"}
+# 只有這些值算「可以買」；其他（SoldOut、OutOfStock、PreOrder、PreSale…）一律不能買
+BUYABLE_AVAIL = {"InStock", "LimitedAvailability", "OnlineOnly"}
 SALE_KIND_RE = re.compile(r'data-sale-kind="(\w+)"')
 BUYABLE_KINDS = {"stock", "stockSet", "reserve", "order"}
 SOLDOUT_MARK = "再入荷を通知する"
@@ -104,8 +105,9 @@ def check(url):
     m = AVAIL_RE.search(r.text)
     if m:
         avail = m.group(1)
-        status = "soldout" if avail in NOT_BUYABLE else "buyable"
-        print(f"  HTTP 200｜{title}｜availability={avail} → {status}")
+        status = "buyable" if avail in BUYABLE_AVAIL else "soldout"
+        note = "" if avail in BUYABLE_AVAIL | {"SoldOut", "OutOfStock"} else "（沒見過的值，先當不能買）"
+        print(f"  HTTP 200｜{title}｜availability={avail} → {status}{note}")
         return status, title
 
     kinds = set(SALE_KIND_RE.findall(r.text))
