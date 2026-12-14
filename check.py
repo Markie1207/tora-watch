@@ -21,6 +21,7 @@
   python check.py simulate  模擬新刊：把 SIMULATE_IDS 裡的商品當成「之前不能買」跑一次，不改紀錄
 """
 import csv
+import html as htmllib
 import io
 import json
 import os
@@ -113,7 +114,7 @@ def check(url):
         print(f"  連線失敗：{e}")
         return "unknown", ""
     m = re.search(r"<title>([^<]*)</title>", r.text)
-    title = m.group(1).split(" - ")[0].strip() if m else ""
+    title = htmllib.unescape(m.group(1)).split(" - ")[0].strip() if m else ""
     if r.status_code != 200 or not title:
         print(f"  HTTP {r.status_code}｜{title}｜讀不到頁面")
         return "unknown", title
@@ -186,7 +187,7 @@ def new_release_buyable(state, simulate_ids=None):
     每個搜尋網址第一次讀到時，只記住目前的狀態，不通知。"""
     known = state.get("_list_status", {})
     seeded = set(state.get("_seeded_lists", []))
-    candidates = []
+    candidates = {}  # 商品編號 → 網址（同一本出現在多個列表只算一次）
     for search in NEW_RELEASE_SEARCHES:
         host = re.match(r"https?://[\w.]+", search).group(0)
         try:
@@ -209,18 +210,19 @@ def new_release_buyable(state, simulate_ids=None):
                 if pid not in simulate_ids:
                     continue
                 print(f"  模擬 {pid}：列表狀態 = {status}")
-                prev = "soldout"
+                prev = known.get(pid, "soldout")
             if status == "unknown":
                 continue
             if not first and status == "buyable" and prev != "buyable":
-                print(f"  {pid}：{prev or '新出現'} → 可以買")
-                candidates.append(url)
+                if pid not in candidates:
+                    print(f"  {pid}：{prev or '新出現'} → 可以買")
+                    candidates[pid] = url
             known[pid] = status
     state["_list_status"] = dict(sorted(known.items())[-SEEN_LIMIT:])
     state["_seeded_lists"] = sorted(seeded)
 
     ready = []
-    for url in dict.fromkeys(candidates):  # 點進商品頁再確認一次，順便拿商品名
+    for url in candidates.values():  # 點進商品頁再確認一次，順便拿商品名
         status, title = check(url)
         if status == "buyable":
             ready.append((title or url, url, ""))  # 新刊不 @ 人
