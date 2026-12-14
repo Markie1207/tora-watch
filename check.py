@@ -3,7 +3,9 @@
 とらのあな 補貨監控（GitHub Actions 版）
 讀 Google Sheet 的商品網址 → 判斷能不能買 → Discord @你，列出可以買的商品名＋網址
 
-判斷：頁面出現「再入荷を通知する」= 不能買；沒有 = 可以買（現貨、預購都算）
+判斷：讀頁面內建的商品資料 availability
+      InStock = 可以買（現貨、預約都算）；SoldOut = 不能買
+      （沒有這筆資料時，改看主按鈕：購入/予約 = 可以買，再販希望 = 不能買）
 
 用法：
   python check.py watch   正式巡察：只通知「這次新變成可以買」的商品（排程用）
@@ -27,6 +29,10 @@ STATE_PATH = Path(__file__).with_name("state.json")
 
 ITEM_RE = re.compile(r"https?://ec\.toranoana\.jp/[\w-]+/ec/item/\d+/?")
 SOLDOUT_MARK = "再入荷を通知する"
+AVAIL_RE = re.compile(r'"availability"\s*:\s*"https?://schema\.org/(\w+)"')
+NOT_BUYABLE = {"SoldOut", "OutOfStock", "Discontinued"}
+SALE_KIND_RE = re.compile(r'data-sale-kind="(\w+)"')
+BUYABLE_KINDS = {"stock", "stockSet", "reserve", "order"}
 ENABLE_HEADERS = {"監控", "啟用", "enabled"}
 TRUE_VALUES = {"true", "1", "是", "y", "yes", "v", "✓", "○", "on"}
 HEADERS = {
@@ -71,10 +77,28 @@ def check(url):
         return "unknown", ""
     m = re.search(r"<title>([^<]*)</title>", r.text)
     title = m.group(1).split(" - ")[0].strip() if m else ""
-    print(f"  HTTP {r.status_code}｜{title}")
     if r.status_code != 200 or not title:
+        print(f"  HTTP {r.status_code}｜{title}｜讀不到頁面")
         return "unknown", title
-    return ("soldout" if SOLDOUT_MARK in r.text else "buyable"), title
+
+    # 1. 頁面內建的結構化資料（最可靠）：InStock = 可以買（現貨、預約都是），SoldOut = 不能買
+    m = AVAIL_RE.search(r.text)
+    if m:
+        avail = m.group(1)
+        status = "soldout" if avail in NOT_BUYABLE else "buyable"
+        print(f"  HTTP 200｜{title}｜availability={avail} → {status}")
+        return status, title
+
+    # 2. 備用：看主按鈕種類（stock/reserve/order = 可以買，resale = 再販希望 = 不能買）
+    kinds = set(SALE_KIND_RE.findall(r.text))
+    if kinds & BUYABLE_KINDS:
+        status = "buyable"
+    elif "resale" in kinds or SOLDOUT_MARK in r.text:
+        status = "soldout"
+    else:
+        status = "unknown"
+    print(f"  HTTP 200｜{title}｜sale-kind={sorted(kinds)} → {status}")
+    return status, title
 
 
 def send(text):
