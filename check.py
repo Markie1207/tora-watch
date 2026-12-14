@@ -18,6 +18,7 @@
 用法：
   python check.py watch   正式巡察（排程用）
   python check.py list    測試用，訊息標題不同，不改紀錄
+  python check.py simulate  模擬新刊：把 SIMULATE_IDS 裡的商品當成「之前不能買」跑一次，不改紀錄
 """
 import csv
 import io
@@ -179,7 +180,7 @@ def parse_list(html, host):
     return out
 
 
-def new_release_buyable(state):
+def new_release_buyable(state, simulate_ids=None):
     """讀搜尋結果第一頁（最近有變動的排前面），
     某本「新出現而且可以買」或「從不能買變成可以買」就回傳（通知一次）。
     每個搜尋網址第一次讀到時，只記住目前的狀態，不通知。"""
@@ -198,12 +199,17 @@ def new_release_buyable(state):
         print(f"新刊搜尋：HTTP {r.status_code}｜{len(items)} 本 {counts}｜{search}")
         if not items:
             continue
-        first = search not in seeded
+        first = search not in seeded and simulate_ids is None
         if first:
             print("  第一次讀這個搜尋：只記住目前的狀態，不通知")
             seeded.add(search)
         for pid, (url, status) in items.items():
             prev = known.get(pid)
+            if simulate_ids is not None:  # 模擬：只看指定的本，假裝它們之前不能買
+                if pid not in simulate_ids:
+                    continue
+                print(f"  模擬 {pid}：列表狀態 = {status}")
+                prev = "soldout"
             if status == "unknown":
                 continue
             if not first and status == "buyable" and prev != "buyable":
@@ -244,6 +250,15 @@ def send_list(title, items, footer=""):
 
 def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else "watch"
+    if mode == "simulate":
+        ids = set(re.findall(r"\d{12}", os.environ.get("SIMULATE_IDS", "")))
+        print(f"模擬新刊：{sorted(ids)}")
+        items = new_release_buyable({}, simulate_ids=ids)
+        if items:
+            send_list(f"🧪 模擬：{NEW_RELEASE_TITLE} 剛更新・可以買", items)
+        else:
+            send(f"🧪 模擬：指定的 {len(ids)} 本目前都不能買（或不在列表第一頁）")
+        return
     targets = load_targets()
     urls = list(targets)
     print(f"試算表監控中 {len(urls)} 件商品（模式：{mode}）")
