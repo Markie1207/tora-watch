@@ -6,10 +6,15 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'list = 測試用／watch = 正式巡察'
+        description: 'list = 測試補貨／watch = 正式巡察／simulate = 模擬新刊'
         type: choice
-        options: [list, watch]
+        options: [list, watch, simulate]
         default: list
+      ids:
+        description: '模擬新刊用：商品網址或編號（多個用空白或逗號隔開）'
+        type: string
+        default: ''
+
 
 permissions:
   contents: write
@@ -35,6 +40,7 @@ jobs:
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
           DISCORD_MENTION: ${{ secrets.DISCORD_MENTION }}
           SHEET_CSV_URL: ${{ secrets.SHEET_CSV_URL }}
+          SIMULATE_IDS: ${{ inputs.ids }}
         run: python check.py ${{ inputs.mode || 'watch' }}
 
       - name: 儲存紀錄
