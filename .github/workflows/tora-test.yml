@@ -7,20 +7,27 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - name: 測試日本站能不能讀
+      - name: 抓取商品頁
         run: |
-          echo "執行主機所在國家：$(curl -s https://ipinfo.io/country)"
-          echo "----------------------------------------"
           UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36'
-          for url in \
-            https://ec.toranoana.jp/joshi_r/ec/item/040031354719/ \
-            https://ec.toranoana.jp/joshi_r/ec/item/040031321790/ \
-            https://ec.toranoana.jp/joshi_r/ec/item/040031347004/
-          do
-            code=$(curl -s -o page.html -w '%{http_code}' -A "$UA" \
-              -H 'Accept-Language: ja' -b 'adflg=0' "$url")
-            title=$(grep -o '<title>[^<]*' page.html | head -1 | sed 's/<title>//')
-            echo "$url"
-            echo "  HTTP $code｜$title"
-            echo "  カートに入れる：$(grep -c 'カートに入れる' page.html)｜予約する：$(grep -c '予約する' page.html)｜再入荷を通知する：$(grep -c '再入荷を通知する' page.html)"
+          mkdir -p pages
+          for id in 040031354719 040031321790 040031347004; do
+            curl -s -o "pages/$id.html" -A "$UA" -H 'Accept-Language: ja' -b 'adflg=0' \
+              "https://ec.toranoana.jp/joshi_r/ec/item/$id/"
           done
+
+      - name: 列出關鍵字前後的 HTML
+        run: |
+          for f in pages/*.html; do
+            echo "=================== $f ==================="
+            for kw in 'カートに入れる' '予約する' '再入荷を通知する'; do
+              echo "---- $kw ----"
+              tr -d '\n\r\t' < "$f" | sed 's/  */ /g' | grep -oE ".{0,220}$kw.{0,60}" | head -6
+            done
+          done
+
+      - name: 上傳完整 HTML
+        uses: actions/upload-artifact@v4
+        with:
+          name: toranoana-pages
+          path: pages/
