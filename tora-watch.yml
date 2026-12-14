@@ -1,0 +1,45 @@
+name: とらのあな 補貨監控
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'      # 每 10 分鐘（GitHub 排程常會延遲幾分鐘）
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'list = 列出目前所有可以買的（測試用）／watch = 正式巡察'
+        type: choice
+        options: [list, watch]
+        default: list
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tora-watch
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - run: pip install requests
+
+      - name: 巡察
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+          DISCORD_MENTION: ${{ secrets.DISCORD_MENTION }}
+          SHEET_CSV_URL: ${{ secrets.SHEET_CSV_URL }}
+        run: python check.py ${{ inputs.mode || 'watch' }}
+
+      - name: 儲存通知紀錄
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add state.json 2>/dev/null || exit 0
+          git diff --cached --quiet || (git commit -m "更新通知紀錄" && git push)
