@@ -10,6 +10,11 @@
       InStock = 可以買（現貨、預約都算）；其他值（SoldOut、受付開始前…）= 不能買
       （沒有這筆資料時，改看主按鈕：購入/予約 = 可以買，再販希望 = 不能買）
 
+新刊巡察：
+  每次巡察也會讀 NEW_RELEASE_SEARCHES 裡的搜尋結果第一頁，出現沒看過的本：
+    可以買 → 通知一次；還不能買（受付開始前等）→ 放進等待清單，等到可以買時才通知一次
+  （每個搜尋頁第一次讀到時，只記住目前已有的本，不通知）
+
 用法：
   python check.py watch   正式巡察（排程用）
   python check.py list    測試用，訊息標題不同，不改紀錄
@@ -40,6 +45,17 @@ SOLDOUT_MARK = "再入荷を通知する"
 ENABLE_HEADERS = {"監控", "啟用", "enabled"}
 TAG_HEADERS = {"tag", "通知", "標記", "@", "mention"}
 OFF_VALUES = {"false", "0", "否", "n", "no", "off", "x", "已購買"}
+# 新刊巡察：要看的搜尋結果網址（可自行增減）
+COUPLING = "%E3%82%B9%E3%82%BF%E3%83%B3%E3%83%AA%E3%83%BC%C3%97Dr.XENO"  # スタンリー×Dr.XENO
+NEW_RELEASE_TITLE = "スタンリー×Dr.XENO"
+NEW_RELEASE_SEARCHES = [
+    f"https://ec.toranoana.jp/joshi_r/ec/app/catalog/list/?coupling_facet={COUPLING}",  # 成年向け
+    f"https://ecs.toranoana.jp/joshi/ec/app/catalog/list/?coupling_facet={COUPLING}",   # 全年齢
+]
+LIST_ITEM_RE = re.compile(r'href=["\']((?:https?://[\w.]+)?/[\w-]+/ec/item/(\d{12})/?)[?#"\']')
+SEEN_LIMIT = 3000
+PENDING_DAYS = 30  # 新上架但還不能買的本，最多等幾天
+
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                   "(KHTML, like Gecko) Chrome/131.0 Safari/537.36",
@@ -121,6 +137,60 @@ def check(url):
     return status, title
 
 
+def find_new_releases(state):
+    """讀搜尋結果第一頁，回傳沒看過的商品網址。
+    每個搜尋網址第一次讀成功時，只記住目前已有的本、不通知（避免一次通知 50 本）"""
+    seen = set(state.get("_seen_new", []))
+    seeded = set(state.get("_seeded_searches", []))
+    new = []
+    for search in NEW_RELEASE_SEARCHES:
+        host = re.match(r"https?://[\w.]+", search).group(0)
+        try:
+            r = requests.get(search, headers=HEADERS, cookies={"adflg": "0"}, timeout=30)
+        except Exception as e:
+            print(f"新刊搜尋失敗：{search}｜{e}")
+            continue
+        items = {pid: (href if href.startswith("http") else host + href).split("?")[0].rstrip("/") + "/"
+                 for href, pid in LIST_ITEM_RE.findall(r.text)}
+        print(f"新刊搜尋：HTTP {r.status_code}｜{len(items)} 本｜{search}")
+        if r.status_code != 200 or not items:
+            continue
+        if search not in seeded:
+            print("  第一次讀這個搜尋：只記住目前的本，不通知")
+            seeded.add(search)
+        else:
+            new += [url for pid, url in items.items() if pid not in seen and url not in new]
+        seen.update(items)
+    state["_seen_new"] = sorted(seen)[-SEEN_LIMIT:]
+    state["_seeded_searches"] = sorted(seeded)
+    return new
+
+
+def new_release_buyable(state):
+    """新上架的本先放進等待清單；等到可以買時才回傳（通知一次）。
+    等待超過 PENDING_DAYS 天還不能買的就放棄。"""
+    today = time.strftime("%Y-%m-%d")
+    pending = state.get("_pending_new", {})
+    for url in find_new_releases(state):
+        pending.setdefault(url, today)
+
+    ready = []
+    for url, since in list(pending.items()):
+        if (time.mktime(time.strptime(today, "%Y-%m-%d"))
+                - time.mktime(time.strptime(since, "%Y-%m-%d"))) > PENDING_DAYS * 86400:
+            print(f"等待超過 {PENDING_DAYS} 天，放棄：{url}")
+            del pending[url]
+            continue
+        print(f"新刊等待中（{since} 起）：{url}")
+        status, title = check(url)
+        if status == "buyable":
+            ready.append((title or url, url, MENTION))
+            del pending[url]
+        time.sleep(2)
+    state["_pending_new"] = pending
+    return ready
+
+
 def send(text):
     r = requests.post(WEBHOOK, json={"content": text}, timeout=15)
     if r.status_code >= 300:
@@ -177,10 +247,21 @@ def main():
 
     if buyable:
         send_list("🛒 とらのあな 可以買", buyable, footer)
+
+    try:
+        new_items = new_release_buyable(state)
+    except Exception as e:  # 新刊巡察出錯不影響補貨通知
+        print(f"新刊巡察出錯：{e!r}")
+        new_items = []
+    if new_items:
+        send_list(f"🆕 {NEW_RELEASE_TITLE} 新上架・可以買", new_items,
+                  "想追蹤補貨就把網址貼到試算表")
+
     if unknown_alert:
         send_list("❓ 連續 3 次讀不到頁面，請手動看一下", unknown_alert)
 
-    state = {u: s for u, s in state.items() if u in urls and s.get("unknown")}
+    state = {u: s for u, s in state.items()
+             if u.startswith("_") or (u in urls and s.get("unknown"))}
     STATE_PATH.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"可以買：{len(buyable)} 件（已通知）")
 
