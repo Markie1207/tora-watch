@@ -4,6 +4,7 @@
 
 每次巡察：讀 Google Sheet 的商品網址 → 判斷能不能買 → 只要有可以買的，就在 Discord @你 列出來
 買到之後：到試算表刪掉那一列，或把「監控」改成 FALSE，就不會再通知
+要 @ 誰：試算表「TAG」欄填 Discord 使用者 ID（多人用逗號或空白隔開）；空白 = 用預設的 DISCORD_MENTION
 
 判斷：讀頁面內建的商品資料 availability
       InStock = 可以買（現貨、預約都算）；SoldOut = 不能買
@@ -36,6 +37,7 @@ SALE_KIND_RE = re.compile(r'data-sale-kind="(\w+)"')
 BUYABLE_KINDS = {"stock", "stockSet", "reserve", "order"}
 SOLDOUT_MARK = "再入荷を通知する"
 ENABLE_HEADERS = {"監控", "啟用", "enabled"}
+TAG_HEADERS = {"tag", "通知", "標記", "@", "mention"}
 OFF_VALUES = {"false", "0", "否", "n", "no", "off", "x", "已購買"}
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -54,8 +56,9 @@ def load_targets():
         return []
     header = [h.strip().lower() for h in rows[0]]
     enable_col = next((i for i, h in enumerate(header) if h in ENABLE_HEADERS), None)
+    tag_col = next((i for i, h in enumerate(header) if h in TAG_HEADERS), None)
 
-    urls = []
+    targets = {}
     for row in rows[1:]:
         url = next((m.group(0) for c in row if (m := ITEM_RE.search(c))), None)
         if not url:
@@ -64,9 +67,25 @@ def load_targets():
             if row[enable_col].strip().lower() in OFF_VALUES:
                 continue
         url = url.split("?")[0].rstrip("/") + "/"
-        if url not in urls:
-            urls.append(url)
-    return urls
+        tag = row[tag_col] if tag_col is not None and tag_col < len(row) else ""
+        if url not in targets:
+            targets[url] = to_mentions(tag) or MENTION
+    return targets
+
+
+def to_mentions(cell):
+    """把「TAG」欄的內容轉成 Discord 的 @ 格式"""
+    out = []
+    for tok in re.split(r"[\s,，、;；/]+", cell.strip()):
+        if not tok:
+            continue
+        if re.fullmatch(r"<@[!&]?\d+>", tok) or tok in ("@everyone", "@here"):
+            out.append(tok)
+        elif re.fullmatch(r"@?\d{15,21}", tok):
+            out.append(f"<@{tok.lstrip('@')}>")
+        elif re.fullmatch(r"&\d{15,21}", tok):
+            out.append(f"<@{tok}>")
+    return " ".join(dict.fromkeys(out))
 
 
 def check(url):
@@ -107,9 +126,10 @@ def send(text):
 
 
 def send_list(title, items, footer=""):
-    msg = f"{MENTION} {title}（{len(items)} 件）".strip()
-    for i, (name, url) in enumerate(items, 1):
-        line = f"{i}. **{name}**\n<{url}>"
+    """items = [(商品名, 網址, 要@的人)]"""
+    msg = f"{title}（{len(items)} 件）"
+    for i, (name, url, who) in enumerate(items, 1):
+        line = f"{i}. **{name}** {who}".rstrip() + f"\n<{url}>"
         if len(msg) + len(line) + 1 > 1800:
             send(msg)
             msg = "（續）"
@@ -121,7 +141,8 @@ def send_list(title, items, footer=""):
 
 def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else "watch"
-    urls = load_targets()
+    targets = load_targets()
+    urls = list(targets)
     print(f"試算表監控中 {len(urls)} 件商品（模式：{mode}）")
 
     state = json.loads(STATE_PATH.read_text(encoding="utf-8")) if STATE_PATH.exists() else {}
@@ -132,11 +153,11 @@ def main():
         status, title = check(url)
         st = state.get(url, {})
         if status == "buyable":
-            buyable.append((title or url, url))
+            buyable.append((title or url, url, targets[url]))
         if status == "unknown":
             st["unknown"] = st.get("unknown", 0) + 1
             if st["unknown"] == 3:
-                unknown_alert.append((title or url, url))
+                unknown_alert.append((title or url, url, MENTION))
         else:
             st["unknown"] = 0
         state[url] = st
