@@ -11,9 +11,9 @@
       （沒有這筆資料時，改看主按鈕：購入/予約 = 可以買，再販希望 = 不能買）
 
 新刊巡察：
-  每次巡察也會讀 NEW_RELEASE_SEARCHES 裡的搜尋結果第一頁，出現沒看過的本：
-    可以買 → 通知一次；還不能買（受付開始前等）→ 放進等待清單，等到可以買時才通知一次
-  （每個搜尋頁第一次讀到時，只記住目前已有的本，不通知）
+  每次巡察也會讀 NEW_RELEASE_SEARCHES 裡的搜尋結果第一頁（最近有變動的排前面），
+  某本「新上架而且可以買」或「從不能買變成可以買」（重新開放預約、補貨）就通知一次
+  （每個搜尋頁第一次讀到時，只記住目前的狀態，不通知）
 
 用法：
   python check.py watch   正式巡察（排程用）
@@ -54,7 +54,6 @@ NEW_RELEASE_SEARCHES = [
 ]
 LIST_ITEM_RE = re.compile(r'href=["\']((?:https?://[\w.]+)?/[\w-]+/ec/item/(\d{12})/?)[?#"\']')
 SEEN_LIMIT = 3000
-PENDING_DAYS = 30  # 新上架但還不能買的本，最多等幾天
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -137,12 +136,56 @@ def check(url):
     return status, title
 
 
-def find_new_releases(state):
-    """讀搜尋結果第一頁，回傳沒看過的商品網址。
-    每個搜尋網址第一次讀成功時，只記住目前已有的本、不通知（避免一次通知 50 本）"""
-    seen = set(state.get("_seen_new", []))
-    seeded = set(state.get("_seeded_searches", []))
-    new = []
+LIST_TAG_RE = re.compile(r'<[^>]+data-commodity-code="(\d{12})"[^>]*>')
+LIST_BUYABLE_WORDS = ("在庫あり", "予約受付中", "残りわずか")
+LIST_SOLDOUT_WORDS = ("在庫なし", "受付開始前", "再販希望", "販売終了")
+
+
+def parse_list(html, host):
+    """從搜尋結果頁解析每本的狀態，回傳 {商品編號: (網址, status)}"""
+    links = []  # (位置, 編號, 網址)，照頁面順序、每本只取第一次出現
+    seen = set()
+    for m in LIST_ITEM_RE.finditer(html):
+        href, pid = m.group(1), m.group(2)
+        if pid in seen:
+            continue
+        seen.add(pid)
+        url = (href if href.startswith("http") else host + href).split("?")[0].rstrip("/") + "/"
+        links.append((m.start(), pid, url))
+
+    kinds = {}  # 按鈕上的 data-sale-kind（最可靠）
+    for m in LIST_TAG_RE.finditer(html):
+        k = re.search(r'data-sale-kind="(\w+)"', m.group(0))
+        if k:
+            kinds.setdefault(m.group(1), set()).add(k.group(1))
+
+    out = {}
+    for i, (pos, pid, url) in enumerate(links):
+        ks = kinds.get(pid, set())
+        if ks & BUYABLE_KINDS:
+            status = "buyable"
+        elif "resale" in ks:
+            status = "soldout"
+        else:  # 備用：看這本區塊裡的文字
+            end = links[i + 1][0] if i + 1 < len(links) else pos + 3000
+            seg = html[pos:min(end, pos + 3000)]
+            if any(w in seg for w in LIST_SOLDOUT_WORDS):
+                status = "soldout"
+            elif any(w in seg for w in LIST_BUYABLE_WORDS):
+                status = "buyable"
+            else:
+                status = "unknown"
+        out[pid] = (url, status)
+    return out
+
+
+def new_release_buyable(state):
+    """讀搜尋結果第一頁（最近有變動的排前面），
+    某本「新出現而且可以買」或「從不能買變成可以買」就回傳（通知一次）。
+    每個搜尋網址第一次讀到時，只記住目前的狀態，不通知。"""
+    known = state.get("_list_status", {})
+    seeded = set(state.get("_seeded_lists", []))
+    candidates = []
     for search in NEW_RELEASE_SEARCHES:
         host = re.match(r"https?://[\w.]+", search).group(0)
         try:
@@ -150,44 +193,32 @@ def find_new_releases(state):
         except Exception as e:
             print(f"新刊搜尋失敗：{search}｜{e}")
             continue
-        items = {pid: (href if href.startswith("http") else host + href).split("?")[0].rstrip("/") + "/"
-                 for href, pid in LIST_ITEM_RE.findall(r.text)}
-        print(f"新刊搜尋：HTTP {r.status_code}｜{len(items)} 本｜{search}")
-        if r.status_code != 200 or not items:
+        items = parse_list(r.text, host) if r.status_code == 200 else {}
+        counts = {k: sum(1 for _, st in items.values() if st == k) for k in ("buyable", "soldout", "unknown")}
+        print(f"新刊搜尋：HTTP {r.status_code}｜{len(items)} 本 {counts}｜{search}")
+        if not items:
             continue
-        if search not in seeded:
-            print("  第一次讀這個搜尋：只記住目前的本，不通知")
+        first = search not in seeded
+        if first:
+            print("  第一次讀這個搜尋：只記住目前的狀態，不通知")
             seeded.add(search)
-        else:
-            new += [url for pid, url in items.items() if pid not in seen and url not in new]
-        seen.update(items)
-    state["_seen_new"] = sorted(seen)[-SEEN_LIMIT:]
-    state["_seeded_searches"] = sorted(seeded)
-    return new
-
-
-def new_release_buyable(state):
-    """新上架的本先放進等待清單；等到可以買時才回傳（通知一次）。
-    等待超過 PENDING_DAYS 天還不能買的就放棄。"""
-    today = time.strftime("%Y-%m-%d")
-    pending = state.get("_pending_new", {})
-    for url in find_new_releases(state):
-        pending.setdefault(url, today)
+        for pid, (url, status) in items.items():
+            prev = known.get(pid)
+            if status == "unknown":
+                continue
+            if not first and status == "buyable" and prev != "buyable":
+                print(f"  {pid}：{prev or '新出現'} → 可以買")
+                candidates.append(url)
+            known[pid] = status
+    state["_list_status"] = dict(sorted(known.items())[-SEEN_LIMIT:])
+    state["_seeded_lists"] = sorted(seeded)
 
     ready = []
-    for url, since in list(pending.items()):
-        if (time.mktime(time.strptime(today, "%Y-%m-%d"))
-                - time.mktime(time.strptime(since, "%Y-%m-%d"))) > PENDING_DAYS * 86400:
-            print(f"等待超過 {PENDING_DAYS} 天，放棄：{url}")
-            del pending[url]
-            continue
-        print(f"新刊等待中（{since} 起）：{url}")
+    for url in dict.fromkeys(candidates):  # 點進商品頁再確認一次，順便拿商品名
         status, title = check(url)
         if status == "buyable":
-            ready.append((title or url, url, MENTION))
-            del pending[url]
+            ready.append((title or url, url, ""))  # 新刊不 @ 人
         time.sleep(2)
-    state["_pending_new"] = pending
     return ready
 
 
@@ -254,12 +285,14 @@ def main():
         print(f"新刊巡察出錯：{e!r}")
         new_items = []
     if new_items:
-        send_list(f"🆕 {NEW_RELEASE_TITLE} 新上架・可以買", new_items,
+        send_list(f"🆕 {NEW_RELEASE_TITLE} 剛更新・可以買", new_items,
                   "想追蹤補貨就把網址貼到試算表")
 
     if unknown_alert:
         send_list("❓ 連續 3 次讀不到頁面，請手動看一下", unknown_alert)
 
+    for old in ("_seen_new", "_seeded_searches", "_pending_new"):  # 舊版留下的紀錄
+        state.pop(old, None)
     state = {u: s for u, s in state.items()
              if u.startswith("_") or (u in urls and s.get("unknown"))}
     STATE_PATH.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
