@@ -355,15 +355,12 @@ def add_to_sheet(found, state, targets):
 
 
 def collect_checks(state):
-    """讀上一輪提醒上的 ✅，打勾的記成已購買（訊息保留）；沒打勾的舊提醒刪掉"""
-    purchased = set(state.get("_purchased", []))
-    newly = []
+    """讀上一輪提醒上的 ✅，回傳有人打勾的網址（訊息保留）；沒打勾的舊提醒刪掉"""
+    checked = []
     for url, (mid, cid) in state.get("_reminders", {}).items():
         users = bot("GET", f"/channels/{cid}/messages/{mid}/reactions/{CHECK_EMOJI}", params={"limit": 100})
         if users and any(not u.get("bot") for u in users):
-            if url not in purchased:
-                purchased.add(url)
-                newly.append(url)
+            checked.append(url)
             continue  # 按了 ✅ 的訊息保留，當作購買紀錄
         try:
             requests.delete(f"{WEBHOOK}/messages/{mid}", timeout=15)
@@ -371,8 +368,7 @@ def collect_checks(state):
         except requests.RequestException:
             pass
     state["_reminders"] = {}
-    state["_purchased"] = sorted(purchased)
-    return newly
+    return checked
 
 
 def main():
@@ -390,19 +386,16 @@ def main():
     state = json.loads(STATE_PATH.read_text(encoding="utf-8")) if STATE_PATH.exists() else {}
 
     if mode == "watch":
-        newly = collect_checks(state)
-        if newly:
-            print(f"✅ 已購買：{newly}")
-            if mark_false(newly):
-                # 試算表已改成 FALSE，以後以試算表為準，不另外記
-                state["_purchased"] = [u for u in state["_purchased"] if u not in newly]
-                for u in newly:
-                    targets.pop(u, None)  # 這一輪先跳過（CSV 可能還沒更新）
+        state.pop("_purchased", None)  # 舊版留下的已購買清單，不再使用
+        checked = collect_checks(state)
+        if checked:
+            print(f"✅ 有人打勾：{checked}")
+            if mark_false(checked):
+                for u in checked:
+                    targets.pop(u, None)  # 這一輪先跳過（試算表 CSV 可能還沒更新）
+            else:
+                print("⚠️ 試算表沒有改成 FALSE，下一輪會繼續提醒")
         add_to_sheet(collect_new_urls(state), state, targets)
-        purchased = set(state["_purchased"]) & set(targets)  # 從試算表刪掉的就不再記
-        state["_purchased"] = sorted(purchased)
-        for u in purchased:
-            targets.pop(u, None)
 
     urls = list(targets)
     print(f"試算表監控中 {len(urls)} 件商品（模式：{mode}）")
