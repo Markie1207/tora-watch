@@ -284,14 +284,16 @@ def send_item(text):
 
 
 def mark_false(urls):
-    """呼叫試算表裡的 Apps Script，把這些商品的「監控」改成 FALSE"""
+    """呼叫試算表裡的 Apps Script，把這些商品的「監控」改成 FALSE；成功回傳 True"""
     if not (SHEET_WRITE_URL and urls):
-        return
+        return False
     try:
         r = requests.post(SHEET_WRITE_URL, json={"key": SHEET_WRITE_KEY, "urls": urls}, timeout=30)
         print(f"試算表改 FALSE：HTTP {r.status_code}｜{r.text[:200]}")
-    except requests.RequestException as e:
+        return r.status_code == 200 and json.loads(r.text).get("ok") is True
+    except Exception as e:
         print(f"試算表改 FALSE 失敗：{e}")
+        return False
 
 
 def collect_checks(state):
@@ -333,7 +335,11 @@ def main():
         newly = collect_checks(state)
         if newly:
             print(f"✅ 已購買：{newly}")
-            mark_false(newly)
+            if mark_false(newly):
+                # 試算表已改成 FALSE，以後以試算表為準，不另外記
+                state["_purchased"] = [u for u in state["_purchased"] if u not in newly]
+                for u in newly:
+                    targets.pop(u, None)  # 這一輪先跳過（CSV 可能還沒更新）
         purchased = set(state["_purchased"]) & set(targets)  # 從試算表刪掉的就不再記
         state["_purchased"] = sorted(purchased)
         for u in purchased:
