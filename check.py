@@ -295,7 +295,7 @@ def mark_false(urls):
 
 
 def collect_checks(state):
-    """讀上一輪提醒上的 ✅，打勾的記成已購買；然後刪掉上一輪的提醒"""
+    """讀上一輪提醒上的 ✅，打勾的記成已購買（訊息保留）；沒打勾的舊提醒刪掉"""
     purchased = set(state.get("_purchased", []))
     newly = []
     for url, (mid, cid) in state.get("_reminders", {}).items():
@@ -304,6 +304,7 @@ def collect_checks(state):
             if url not in purchased:
                 purchased.add(url)
                 newly.append(url)
+            continue  # 按了 ✅ 的訊息保留，當作購買紀錄
         try:
             requests.delete(f"{WEBHOOK}/messages/{mid}", timeout=15)
             time.sleep(0.6)
