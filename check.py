@@ -36,6 +36,8 @@ WEBHOOK = os.environ["DISCORD_WEBHOOK"].rstrip("/")
 BOT_TOKEN = os.environ.get("DISCORD_BOT_TOKEN", "")
 DISCORD_API = "https://discord.com/api/v10"
 CHECK_EMOJI = "%E2%9C%85"  # ✅
+SHEET_WRITE_URL = os.environ.get("SHEET_WRITE_URL", "")
+SHEET_WRITE_KEY = os.environ.get("SHEET_WRITE_KEY", "")
 MENTION = os.environ.get("DISCORD_MENTION", "")
 SHEET_CSV_URL = os.environ["SHEET_CSV_URL"]
 STATE_PATH = Path(__file__).with_name("state.json")
@@ -281,6 +283,17 @@ def send_item(text):
     return [m["id"], m["channel_id"]]
 
 
+def mark_false(urls):
+    """呼叫試算表裡的 Apps Script，把這些商品的「監控」改成 FALSE"""
+    if not (SHEET_WRITE_URL and urls):
+        return
+    try:
+        r = requests.post(SHEET_WRITE_URL, json={"key": SHEET_WRITE_KEY, "urls": urls}, timeout=30)
+        print(f"試算表改 FALSE：HTTP {r.status_code}｜{r.text[:200]}")
+    except requests.RequestException as e:
+        print(f"試算表改 FALSE 失敗：{e}")
+
+
 def collect_checks(state):
     """讀上一輪提醒上的 ✅，打勾的記成已購買；然後刪掉上一輪的提醒"""
     purchased = set(state.get("_purchased", []))
@@ -318,8 +331,8 @@ def main():
     if mode == "watch":
         newly = collect_checks(state)
         if newly:
-            names = [state.get(u, {}).get("title") or u for u in newly]
-            send("✅ 已標記為已購買，不再通知：\n" + "\n".join(f"・{n}" for n in names))
+            print(f"✅ 已購買：{newly}")
+            mark_false(newly)
         purchased = set(state["_purchased"]) & set(targets)  # 從試算表刪掉的就不再記
         state["_purchased"] = sorted(purchased)
         for u in purchased:
