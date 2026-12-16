@@ -296,6 +296,64 @@ def mark_false(urls):
         return False
 
 
+def channel_id(state):
+    """從 Webhook 查出它發訊息的頻道 ID（不需要額外設定）"""
+    if not state.get("_channel_id"):
+        try:
+            state["_channel_id"] = requests.get(WEBHOOK, timeout=15).json()["channel_id"]
+        except Exception as e:
+            print(f"查不到頻道 ID：{e}")
+    return state.get("_channel_id")
+
+
+def collect_new_urls(state):
+    """讀頻道裡上次之後的新訊息，找出有人貼的商品網址 → 回傳 [(網址, 貼的人ID, 訊息ID)]"""
+    cid = channel_id(state)
+    if not (BOT_TOKEN and cid):
+        return []
+    last = state.get("_last_msg_id")
+    if not last:  # 第一次：只記住目前最新一則，不處理以前的訊息
+        msgs = bot("GET", f"/channels/{cid}/messages", params={"limit": 1}) or []
+        if msgs:
+            state["_last_msg_id"] = msgs[0]["id"]
+        return []
+    msgs = bot("GET", f"/channels/{cid}/messages", params={"after": last, "limit": 100}) or []
+    msgs.sort(key=lambda m: int(m["id"]))
+    if msgs:
+        state["_last_msg_id"] = msgs[-1]["id"]
+    found = []
+    for m in msgs:
+        if m.get("webhook_id") or m.get("author", {}).get("bot"):
+            continue
+        content = m.get("content", "")
+        if not content and not m.get("embeds"):
+            print("讀到空白訊息：請確認 Bot 已開啟 Message Content Intent")
+        for u in ITEM_RE.findall(content):
+            url = u.split("?")[0].rstrip("/") + "/"
+            found.append((url, m["author"]["id"], m["id"]))
+    return found
+
+
+def add_to_sheet(found, state, targets):
+    """把貼上的網址加進試算表，成功的在原訊息按 📥"""
+    if not (found and SHEET_WRITE_URL):
+        return
+    items = [{"url": u, "tag": a} for u, a, _ in found]
+    try:
+        r = requests.post(SHEET_WRITE_URL, json={"key": SHEET_WRITE_KEY, "action": "add", "items": items}, timeout=30)
+        print(f"試算表新增：HTTP {r.status_code}｜{r.text[:200]}")
+        ok = r.status_code == 200 and json.loads(r.text).get("ok") is True
+    except Exception as e:
+        print(f"試算表新增失敗：{e}")
+        return
+    if not ok:
+        return
+    cid = state.get("_channel_id")
+    for url, author, mid in found:
+        targets.setdefault(url, f"<@{author}>")  # 這一輪就一起檢查
+        bot("PUT", f"/channels/{cid}/messages/{mid}/reactions/%F0%9F%93%A5/@me")  # 📥
+
+
 def collect_checks(state):
     """讀上一輪提醒上的 ✅，打勾的記成已購買（訊息保留）；沒打勾的舊提醒刪掉"""
     purchased = set(state.get("_purchased", []))
@@ -340,6 +398,7 @@ def main():
                 state["_purchased"] = [u for u in state["_purchased"] if u not in newly]
                 for u in newly:
                     targets.pop(u, None)  # 這一輪先跳過（CSV 可能還沒更新）
+        add_to_sheet(collect_new_urls(state), state, targets)
         purchased = set(state["_purchased"]) & set(targets)  # 從試算表刪掉的就不再記
         state["_purchased"] = sorted(purchased)
         for u in purchased:
