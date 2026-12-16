@@ -41,6 +41,8 @@ jobs:
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
           DISCORD_MENTION: ${{ secrets.DISCORD_MENTION }}
           DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          SHEET_WRITE_URL: ${{ secrets.SHEET_WRITE_URL }}
+          SHEET_WRITE_KEY: ${{ secrets.SHEET_WRITE_KEY }}
           SHEET_CSV_URL: ${{ secrets.SHEET_CSV_URL }}
           SIMULATE_IDS: ${{ inputs.ids }}
         run: python check.py ${{ inputs.mode || 'watch' }}
