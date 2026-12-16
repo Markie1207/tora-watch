@@ -358,11 +358,10 @@ def main():
 
     reminders = {}
     for name, url, who in buyable:
-        hint = "買到了就按下面的 ✅" if BOT_TOKEN else footer
+        hint = "買到了就對這則訊息加上 ✅ 表情" if BOT_TOKEN else footer
         sent = send_item(f"🛒 可以買｜**{name}** {who}".rstrip() + f"\n<{url}>\n{hint}")
         if sent:
             reminders[url] = sent
-            bot("PUT", f"/channels/{sent[1]}/messages/{sent[0]}/reactions/{CHECK_EMOJI}/@me")
     state["_reminders"] = reminders
 
     try:
