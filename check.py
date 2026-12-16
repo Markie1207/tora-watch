@@ -32,7 +32,10 @@ from pathlib import Path
 
 import requests
 
-WEBHOOK = os.environ["DISCORD_WEBHOOK"]
+WEBHOOK = os.environ["DISCORD_WEBHOOK"].rstrip("/")
+BOT_TOKEN = os.environ.get("DISCORD_BOT_TOKEN", "")
+DISCORD_API = "https://discord.com/api/v10"
+CHECK_EMOJI = "%E2%9C%85"  # ✅
 MENTION = os.environ.get("DISCORD_MENTION", "")
 SHEET_CSV_URL = os.environ["SHEET_CSV_URL"]
 STATE_PATH = Path(__file__).with_name("state.json")
@@ -250,6 +253,54 @@ def send_list(title, items, footer=""):
     send(msg)
 
 
+# ------------------------------------------------------------ ✅ 已購買標記
+def bot(method, path, **kw):
+    if not BOT_TOKEN:
+        return None
+    try:
+        r = requests.request(method, f"{DISCORD_API}{path}", timeout=15, headers={
+            "Authorization": f"Bot {BOT_TOKEN}",
+            "User-Agent": "DiscordBot (https://github.com/Markie1207/tora-watch, 1.0)"}, **kw)
+    except requests.RequestException as e:
+        print(f"Bot 連線失敗：{e}")
+        return None
+    if r.status_code >= 300:
+        print(f"Bot {method} {path} 失敗：{r.status_code} {r.text[:200]}")
+        return None
+    return r.json() if r.content else {}
+
+
+def send_item(text):
+    """用 Webhook 發一則訊息，回傳 (訊息ID, 頻道ID)"""
+    r = requests.post(WEBHOOK + "?wait=true", json={"content": text}, timeout=15)
+    time.sleep(0.6)  # 避免 Discord 限流
+    if r.status_code >= 300:
+        print(f"Discord 失敗：{r.status_code} {r.text}")
+        return None
+    m = r.json()
+    return [m["id"], m["channel_id"]]
+
+
+def collect_checks(state):
+    """讀上一輪提醒上的 ✅，打勾的記成已購買；然後刪掉上一輪的提醒"""
+    purchased = set(state.get("_purchased", []))
+    newly = []
+    for url, (mid, cid) in state.get("_reminders", {}).items():
+        users = bot("GET", f"/channels/{cid}/messages/{mid}/reactions/{CHECK_EMOJI}", params={"limit": 100})
+        if users and any(not u.get("bot") for u in users):
+            if url not in purchased:
+                purchased.add(url)
+                newly.append(url)
+        try:
+            requests.delete(f"{WEBHOOK}/messages/{mid}", timeout=15)
+            time.sleep(0.6)
+        except requests.RequestException:
+            pass
+    state["_reminders"] = {}
+    state["_purchased"] = sorted(purchased)
+    return newly
+
+
 def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else "watch"
     if mode == "simulate":
@@ -262,16 +313,28 @@ def main():
             send(f"🧪 模擬：指定的 {len(ids)} 本目前都不能買（或不在列表第一頁）")
         return
     targets = load_targets()
+    state = json.loads(STATE_PATH.read_text(encoding="utf-8")) if STATE_PATH.exists() else {}
+
+    if mode == "watch":
+        newly = collect_checks(state)
+        if newly:
+            names = [state.get(u, {}).get("title") or u for u in newly]
+            send("✅ 已標記為已購買，不再通知：\n" + "\n".join(f"・{n}" for n in names))
+        purchased = set(state["_purchased"]) & set(targets)  # 從試算表刪掉的就不再記
+        state["_purchased"] = sorted(purchased)
+        for u in purchased:
+            targets.pop(u, None)
+
     urls = list(targets)
     print(f"試算表監控中 {len(urls)} 件商品（模式：{mode}）")
-
-    state = json.loads(STATE_PATH.read_text(encoding="utf-8")) if STATE_PATH.exists() else {}
     buyable, unknown_alert = [], []
 
     for i, url in enumerate(urls):
         print(url)
         status, title = check(url)
         st = state.get(url, {})
+        if title:
+            st["title"] = title
         if status == "buyable":
             buyable.append((title or url, url, targets[url]))
         if status == "unknown":
@@ -293,8 +356,14 @@ def main():
         print(f"可以買：{len(buyable)} 件")
         return
 
-    if buyable:
-        send_list("🛒 とらのあな 可以買", buyable, footer)
+    reminders = {}
+    for name, url, who in buyable:
+        hint = "買到了就按下面的 ✅" if BOT_TOKEN else footer
+        sent = send_item(f"🛒 可以買｜**{name}** {who}".rstrip() + f"\n<{url}>\n{hint}")
+        if sent:
+            reminders[url] = sent
+            bot("PUT", f"/channels/{sent[1]}/messages/{sent[0]}/reactions/{CHECK_EMOJI}/@me")
+    state["_reminders"] = reminders
 
     try:
         new_items = new_release_buyable(state)
@@ -311,7 +380,7 @@ def main():
     for old in ("_seen_new", "_seeded_searches", "_pending_new"):  # 舊版留下的紀錄
         state.pop(old, None)
     state = {u: s for u, s in state.items()
-             if u.startswith("_") or (u in urls and s.get("unknown"))}
+             if u.startswith("_") or (u in urls and (s.get("unknown") or u in reminders))}
     STATE_PATH.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"可以買：{len(buyable)} 件（已通知）")
 
