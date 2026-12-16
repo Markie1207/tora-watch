@@ -18,6 +18,7 @@ on:
 
 permissions:
   contents: write
+  actions: write      # 讓清理步驟可以刪除舊的執行紀錄
 
 concurrency:
   group: tora-watch
@@ -25,7 +26,7 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
@@ -49,3 +50,15 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add state.json 2>/dev/null || exit 0
           git diff --cached --quiet || (git commit -m "更新紀錄" && git push)
+
+      - name: 清理舊的執行紀錄（只保留最新 50 筆）
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run list --repo "$GITHUB_REPOSITORY" --limit 1000 --json databaseId,status \
+            --jq '.[50:][] | select(.status == "completed") | .databaseId' |
+          while read -r id; do
+            gh run delete "$id" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 && echo "已刪除 $id"
+          done
