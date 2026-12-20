@@ -153,16 +153,7 @@
     "https://ec.toranoana.jp/joshi_r/ec/app/catalog/list/?coupling_facet=%E3%82%B9%E3%82%BF%E3%83%B3%E3%83%AA%E3%83%BC%C3%97Dr.XENO",
     "https://ecs.toranoana.jp/joshi/ec/app/catalog/list/?coupling_facet=%E3%82%B9%E3%82%BF%E3%83%B3%E3%83%AA%E3%83%BC%C3%97Dr.XENO"
   ],
-  "_reminders": {
-    "https://ec.toranoana.jp/joshi_r/ec/item/040031349953/": [
-      "1584166271443009658",
-      "1581887813505519637"
-    ]
-  },
+  "_reminders": {},
   "_channel_id": "1581887813505519637",
-  "_last_msg_id": "1584163980354654311",
-  "https://ec.toranoana.jp/joshi_r/ec/item/040031349953/": {
-    "title": "baby don't stop [純露(しろ)] Dr.STONE",
-    "unknown": 0
-  }
+  "_last_msg_id": "1584166271443009658"
 }
