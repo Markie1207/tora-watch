@@ -196,7 +196,16 @@
     "https://ec.toranoana.jp/joshi_r/ec/app/catalog/list/?coupling_facet=%E3%82%B9%E3%82%BF%E3%83%B3%E3%83%AA%E3%83%BC%C3%97Dr.XENO",
     "https://ecs.toranoana.jp/joshi/ec/app/catalog/list/?coupling_facet=%E3%82%B9%E3%82%BF%E3%83%B3%E3%83%AA%E3%83%BC%C3%97Dr.XENO"
   ],
-  "_reminders": {},
+  "_reminders": {
+    "https://ec.toranoana.jp/joshi_r/ec/item/040031355771/": [
+      "1584840738682699798",
+      "1581887813505519637"
+    ]
+  },
   "_channel_id": "1581887813505519637",
-  "_last_msg_id": "1584828259051503751"
+  "_last_msg_id": "1584828259051503751",
+  "https://ec.toranoana.jp/joshi_r/ec/item/040031355771/": {
+    "title": "いじっぱりメーデー・ライン [ごんたろの小屋(ごんたろ)] Dr.STONE",
+    "unknown": 0
+  }
 }
