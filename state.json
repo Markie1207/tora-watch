@@ -183,7 +183,7 @@
     "040031355780": "buyable",
     "040031356261": "buyable",
     "040031356668": "buyable",
-    "040031356676": "buyable",
+    "040031356676": "soldout",
     "040031356677": "soldout",
     "040031356743": "soldout",
     "040031356968": "soldout",
@@ -200,7 +200,7 @@
     "040031358487": "soldout",
     "040031358491": "buyable",
     "040031359051": "buyable",
-    "040031359241": "buyable"
+    "040031359241": "soldout"
   },
   "_seeded_lists": [
     "https://ec.toranoana.jp/joshi_r/ec/app/catalog/list/?coupling_facet=%E3%82%B9%E3%82%BF%E3%83%B3%E3%83%AA%E3%83%BC%C3%97Dr.XENO",
